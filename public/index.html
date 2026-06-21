@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Distributed Typeahead</title>
+    <style>
+      :root {
+        --bg: #0d1117;
+        --panel: #161b22;
+        --panel-hi: #1f2630;
+        --border: #2b3441;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --accent: #4493f8;
+        --accent-2: #7ee787;
+        --accent-soft: rgba(68, 147, 248, 0.15);
+        --shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.55);
+        --radius: 14px;
+      }
+      * { box-sizing: border-box; }
+      html { -webkit-text-size-adjust: 100%; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(1200px 600px at 50% -10%, #15233b 0%, var(--bg) 55%);
+        color: var(--text);
+        font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        display: flex;
+        justify-content: center;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        width: 100%;
+        max-width: 660px;
+        padding: 72px 20px 64px;
+      }
+      header h1 {
+        margin: 0 0 6px;
+        font-size: 30px;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        background: linear-gradient(92deg, var(--text) 30%, var(--accent) 120%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      header p {
+        margin: 0 0 28px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+
+      /* --- rank toggle (exercises the API's ?rank=basic|recency) --- */
+      .rankbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+      }
+      .rankbar .label {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.09em;
+        color: var(--muted);
+      }
+      .segmented {
+        display: inline-flex;
+        padding: 3px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        gap: 2px;
+      }
+      .segmented button {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font: inherit;
+        font-size: 13px;
+        padding: 5px 14px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: color 0.15s, background 0.15s;
+      }
+      .segmented button:hover { color: var(--text); }
+      .segmented button[aria-pressed="true"] {
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+
+      .search { position: relative; }
+      .input-wrap { position: relative; }
+      #q {
+        width: 100%;
+        padding: 16px 46px 16px 18px;
+        font-size: 18px;
+        color: var(--text);
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        outline: none;
+        transition: border-color 0.15s, box-shadow 0.15s;
+      }
+      #q::placeholder { color: var(--muted); }
+      #q:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 4px var(--accent-soft);
+      }
+      /* loading spinner, shown while a /suggest request is in flight */
+      .spinner {
+        position: absolute;
+        top: 50%;
+        right: 16px;
+        width: 16px;
+        height: 16px;
+        margin-top: -8px;
+        border: 2px solid var(--border);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        opacity: 0;
+        transition: opacity 0.15s;
+        pointer-events: none;
+      }
+      .search.is-loading .spinner {
+        opacity: 1;
+        animation: spin 0.6s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+
+      #suggestions {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 6px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+      }
+      #suggestions:empty { display: none; }
+      #suggestions li {
+        padding: 11px 12px;
+        border-radius: 9px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        transition: background 0.12s;
+        animation: rise 0.18s ease both;
+      }
+      @keyframes rise {
+        from { opacity: 0; transform: translateY(-4px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      #suggestions li:hover,
+      #suggestions li[aria-selected="true"] {
+        background: var(--panel-hi);
+      }
+      #suggestions li[aria-selected="true"] { box-shadow: inset 2px 0 0 var(--accent); }
+      #suggestions li .ico { color: var(--muted); font-size: 13px; flex: none; }
+      #suggestions li .txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #suggestions li mark { background: none; color: var(--accent); font-weight: 600; }
+
+      .meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+        font-size: 12px;
+        color: var(--muted);
+        min-height: 18px;
+      }
+      .meta .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--panel);
+        font-variant-numeric: tabular-nums;
+      }
+      .meta .badge .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+      .meta .badge.db .dot { background: #d29922; }
+      .meta .spacer { flex: 1; }
+      .meta kbd {
+        font: inherit;
+        font-size: 11px;
+        padding: 1px 6px;
+        border: 1px solid var(--border);
+        border-bottom-width: 2px;
+        border-radius: 6px;
+        background: var(--panel);
+        color: var(--muted);
+      }
+
+      .trending { margin-top: 48px; }
+      .trending h2 {
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        margin: 0 0 14px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .trending h2::before { content: "🔥"; font-size: 14px; }
+      .trending ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 8px;
+      }
+      .trending li {
+        position: relative;
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        padding: 11px 14px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 11px;
+        cursor: pointer;
+        overflow: hidden;
+        transition: border-color 0.15s, transform 0.1s;
+      }
+      .trending li:hover { border-color: var(--accent); transform: translateX(2px); }
+      /* proportional score bar painted behind each row */
+      .trending li .bar {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: linear-gradient(90deg, var(--accent-soft), transparent);
+        z-index: 0;
+      }
+      .trending li > * { position: relative; z-index: 1; }
+      .trending .rank { color: var(--accent); font-weight: 700; width: 22px; }
+      .trending .q { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .trending .score { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+      .trending .empty { color: var(--muted); font-size: 13px; padding: 4px 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Distributed Typeahead</h1>
+        <p>Sharded autocomplete over 3 Redis nodes via a consistent-hash load balancer.</p>
+      </header>
+
+      <div class="search">
+        <div class="rankbar">
+          <span class="label">Rank by</span>
+          <div class="segmented" role="group" aria-label="Ranking mode">
+            <button type="button" data-rank="basic" aria-pressed="true">All-time</button>
+            <button type="button" data-rank="recency" aria-pressed="false">Recent</button>
+          </div>
+        </div>
+
+        <div class="input-wrap">
+          <input
+            id="q"
+            type="text"
+            placeholder="Search the web…"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Search"
+          />
+          <span class="spinner" aria-hidden="true"></span>
+        </div>
+
+        <ul id="suggestions" role="listbox"></ul>
+
+        <div class="meta" id="meta">
+          <span id="status"></span>
+          <span class="spacer"></span>
+          <span class="hint"><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>↵</kbd> search</span>
+        </div>
+      </div>
+
+      <section class="trending">
+        <h2>Trending right now</h2>
+        <ol id="trending"></ol>
+      </section>
+    </main>
+
+    <script src="./script.js"></script>
+  </body>
+</html>
